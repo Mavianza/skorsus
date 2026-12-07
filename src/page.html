@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SkorSUS · Rekap System Usability Scale</title>
+  <!-- STYLES -->
+</head>
+<body>
+  <div id="app" v-cloak>
+    <header class="mast"><div class="frame brand"><strong>SkorSUS</strong><span>System Usability Scale · pengolahan lokal</span></div></header>
+    <main class="frame">
+      <div class="intro">
+        <div><h1>Hitung skor SUS</h1><p>Periksa 10 butir, lengkapi respons, lalu unduh rekap.</p></div>
+        <button class="secondary" @click="loadExample">Muat contoh fiktif</button>
+      </div>
+      <section class="importbar" aria-label="Pengolahan CSV">
+        <label>Pemisah CSV<select v-model="delimiter"><option value="comma">Koma (,)</option><option value="semicolon">Titik koma (;)</option></select></label>
+        <input ref="picker" type="file" accept=".csv,text/csv" hidden @change="openCsv">
+        <button class="secondary" :disabled="reading" @click="picker.click()">Impor CSV</button>
+        <button class="quiet" @click="downloadRaw(true)">Unduh templat</button>
+        <p class="status" role="status" :data-error="isError">{{ message }}</p>
+      </section>
+      <section class="metrics" aria-label="Ringkasan skor">
+        <div class="mean"><span>Rata-rata SUS</span><strong id="mean">{{ statistic(summary.mean) }}</strong></div>
+        <div><span>Median</span><strong>{{ statistic(summary.median) }}</strong></div>
+        <div><span>Respons lengkap</span><strong id="complete">{{ summary.complete }} <small>/ {{ rows.length }}</small></strong></div>
+        <div><span>Belum lengkap</span><strong id="incomplete">{{ summary.incomplete }}</strong></div>
+      </section>
+      <div class="workspace">
+        <section class="panel" aria-labelledby="responses-heading">
+          <div class="panel-head"><div><h2 id="responses-heading">Respons</h2><p>Lihat dan pilih ID untuk memeriksa skor.</p></div>
+            <button class="primary" :disabled="rows.length >= 200" @click="edit()">Tambah respons</button>
+          </div>
+          <div class="filterbar">
+            <label>Status<select v-model="filter"><option value="all">Semua</option><option value="complete">Lengkap</option><option value="incomplete">Belum lengkap</option></select></label>
+            <span>{{ visible.length }} respons</span>
+          </div>
+          <p v-if="!visible.length" class="empty">{{ rows.length ? 'Tidak ada respons pada status ini.' : 'Tambahkan respons atau impor CSV yang berisi id, q1 sampai q10.' }}</p>
+          <ul v-else class="responses">
+            <li v-for="row in visible" :key="row.id">
+              <button :aria-pressed="row.id === selectedId" @click="selectedId = row.id">
+                <strong>{{ row.id }}</strong><span :class="{ pending: row.missing.length }">{{ row.missing.length ? row.missing.length + ' butir kosong' : format(row.units * 2.5) }}</span>
+              </button>
+            </li>
+          </ul>
+          <div class="exports"><button class="quiet" :disabled="!rows.length" @click="downloadRaw()">Unduh data CSV</button>
+            <button class="secondary" :disabled="!rows.length" @click="downloadReport">Unduh rekap CSV</button>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="trace-heading">
+          <div class="panel-head">
+            <div><h2 id="trace-heading">Jejak perhitungan</h2><p v-if="active">{{ active.id }} · {{ active.missing.length ? 'Belum lengkap' : 'Skor ' + format(active.units * 2.5) + ' dari 100' }}</p></div>
+            <button v-if="active" class="secondary" @click="edit(active)">Ubah respons</button>
+          </div>
+          <p v-if="!active" class="empty">Pilih satu respons agar nilai asli dan kontribusinya terlihat di sini.</p>
+          <template v-else>
+            <div id="calculation" :data-incomplete="Boolean(active.missing.length)">
+              {{ active.missing.length ? 'Lengkapi ' + active.missing.map(i => 'Q' + i).join(', ') + ' untuk memperoleh skor.' : active.units + ' × 2,5 = ' + format(active.units * 2.5) }}
+            </div>
+            <table aria-label="Kontribusi skor per butir">
+              <thead><tr><th scope="col">Butir</th><th scope="col">Jawaban</th><th scope="col">Perhitungan</th><th scope="col">Kontribusi</th></tr></thead>
+              <tbody><tr v-for="(part, i) in active.parts" :key="i">
+                <th scope="row">Q{{ i + 1 }}</th><td>{{ active.answers[i] ?? 'Kosong' }}</td>
+                <td>{{ part === null ? '—' : i % 2 ? '5 − ' + active.answers[i] : active.answers[i] + ' − 1' }}</td>
+                <td>{{ part ?? '—' }}</td>
+              </tr></tbody>
+            </table>
+          </template>
+        </section>
+      </div>
+    </main>
+
+    <dialog ref="dialog" aria-labelledby="dialog-title">
+      <form @submit.prevent="saveDraft" novalidate>
+        <h2 id="dialog-title">{{ editingId ? 'Ubah respons' : 'Tambah respons' }}</h2>
+        <label>ID responden<input v-model.trim="draftId" maxlength="24" autocomplete="off" autofocus placeholder="R-01"></label>
+        <p class="small">Masukkan jawaban asli 1–5 sesuai urutan kuesioner. Butir yang belum dijawab boleh dikosongkan.</p>
+        <div class="answers">
+          <label v-for="(_, index) in draftAnswers" :key="index">
+            Q{{ index + 1 }}<select v-model="draftAnswers[index]" :aria-label="'Q' + (index + 1)">
+              <option :value="null">Kosong</option><option v-for="num in 5" :key="num" :value="num">{{ num }}</option>
+            </select>
+          </label>
+        </div>
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <div class="dialog-actions"><button v-if="editingId" type="button" class="quiet danger" @click="removeDraft">Hapus respons</button>
+          <div><button type="button" class="secondary" @click="dialog.close()">Batal</button><button class="primary" type="submit">Simpan respons</button></div>
+        </div>
+      </form>
+    </dialog>
+  </div>
+  <!-- SCRIPTS -->
+</body>
+</html>
